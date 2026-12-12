@@ -1,0 +1,671 @@
+name: Build ISO
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: debian:12
+      options: --privileged
+    steps:
+      - name: Install sudo
+        run: apt-get update && apt-get install -y sudo ca-certificates
+      - name: Build ISO
+        run: |
+          #!/usr/bin/env bash
+          # macOS-style live ISO, version 2 (Debian 12 + XFCE + Plank dock + WhiteSur look).
+          #  - Mouse mode by default (Touch Mode one click away)
+          #  - Liquid-glass wallpapers generated at build time (no blur effect: fast)
+          #  - Auto-fits the screen in VMware / UTM / QEMU
+          #  - More apps: Firefox, Files, Text Editor, Calculator, PDF reader, media player,
+          #    screenshot tool, task manager, archive manager, volume control
+          # Run on Debian 12 (the GitHub workflow does this for you).
+          set -euo pipefail
+
+          sudo apt-get update
+          sudo apt-get install -y live-build debootstrap debian-archive-keyring git xz-utils \
+            python3-numpy python3-pil
+
+          WORK="$HOME/macos-iso"
+          mkdir -p "$WORK" && cd "$WORK"
+          sudo lb clean --purge || true
+          rm -rf config
+
+          lb config \
+            --distribution bookworm \
+            --architectures amd64 \
+            --archive-areas "main" \
+            --binary-images iso-hybrid \
+            --debian-installer none \
+            --debootstrap-options "--variant=minbase" \
+            --apt-recommends false \
+            --apt-indices false \
+            --firmware-chroot false \
+            --firmware-binary false \
+            --memtest none \
+            --win32-loader false \
+            --chroot-squashfs-compression-type xz \
+            --bootappend-live "boot=live components quiet username=user hostname=macos-like mitigations=off nowatchdog"
+
+          # ------------------------------------------------------------------ packages
+          mkdir -p config/package-lists
+          cat > config/package-lists/my.list.chroot <<'EOF'
+          linux-image-amd64
+          live-boot
+          live-config
+          live-config-systemd
+          systemd-sysv
+          dbus-user-session
+          dbus-x11
+          policykit-1
+          sudo
+          ca-certificates
+          network-manager
+          network-manager-gnome
+          xserver-xorg-core
+          xserver-xorg-input-libinput
+          xserver-xorg-video-vesa
+          xserver-xorg-video-vmware
+          x11-xserver-utils
+          xinit
+          libgl1-mesa-dri
+          open-vm-tools
+          open-vm-tools-desktop
+          spice-vdagent
+          lightdm
+          lightdm-gtk-greeter
+          xfce4-session
+          xfce4-settings
+          xfce4-panel
+          xfce4-notifyd
+          xfce4-terminal
+          xfce4-screenshooter
+          xfce4-taskmanager
+          xfce4-pulseaudio-plugin
+          xfdesktop4
+          xfwm4
+          thunar
+          gvfs
+          xarchiver
+          mousepad
+          galculator
+          ristretto
+          evince
+          mpv
+          plank
+          bamfdaemon
+          firefox-esr
+          pipewire
+          pipewire-pulse
+          pipewire-alsa
+          wireplumber
+          pavucontrol
+          fonts-inter
+          fonts-dejavu-core
+          librsvg2-common
+          libgtk-3-bin
+          shared-mime-info
+          xdg-utils
+          onboard
+          at-spi2-core
+          dconf-gsettings-backend
+          git
+          sassc
+          libglib2.0-dev-bin
+          libxml2-utils
+          EOF
+
+          S=config/includes.chroot/etc/skel/.config
+          X=$S/xfce4/xfconf/xfce-perchannel-xml
+          mkdir -p "$X" "$S/autostart" "$S/plank/dock1/launchers"
+
+          # ------------------------------------------------- default look (MOUSE MODE)
+          cat > $X/xsettings.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xsettings" version="1.0">
+            <property name="Net" type="empty">
+              <property name="ThemeName" type="string" value="WhiteSur-Light"/>
+              <property name="IconThemeName" type="string" value="WhiteSur"/>
+              <property name="EnableEventSounds" type="bool" value="false"/>
+            </property>
+            <property name="Xft" type="empty">
+              <property name="DPI" type="int" value="96"/>
+              <property name="Antialias" type="int" value="1"/>
+              <property name="HintStyle" type="string" value="hintslight"/>
+              <property name="RGBA" type="string" value="rgb"/>
+            </property>
+            <property name="Gtk" type="empty">
+              <property name="FontName" type="string" value="Inter 10"/>
+              <property name="CursorThemeName" type="string" value="WhiteSur-cursors"/>
+              <property name="CursorThemeSize" type="int" value="24"/>
+            </property>
+          </channel>
+          EOF
+
+          cat > $X/xfwm4.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfwm4" version="1.0">
+            <property name="general" type="empty">
+              <property name="theme" type="string" value="WhiteSur-Light"/>
+              <property name="button_layout" type="string" value="CHM|"/>
+              <property name="title_font" type="string" value="Inter Bold 10"/>
+              <property name="title_alignment" type="string" value="center"/>
+              <property name="use_compositing" type="bool" value="true"/>
+              <property name="show_frame_shadow" type="bool" value="true"/>
+              <property name="show_popup_shadow" type="bool" value="true"/>
+              <property name="show_dock_shadow" type="bool" value="false"/>
+              <property name="vblank_mode" type="string" value="off"/>
+              <property name="zoom_desktop" type="bool" value="false"/>
+              <property name="double_click_action" type="string" value="maximize"/>
+              <property name="snap_to_border" type="bool" value="true"/>
+              <property name="tile_on_move" type="bool" value="true"/>
+            </property>
+          </channel>
+          EOF
+
+          cat > $X/xfce4-panel.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-panel" version="1.0">
+            <property name="configver" type="int" value="2"/>
+            <property name="panels" type="array">
+              <value type="int" value="1"/>
+              <property name="panel-1" type="empty">
+                <property name="position" type="string" value="p=6;x=0;y=0"/>
+                <property name="length" type="uint" value="100"/>
+                <property name="position-locked" type="bool" value="true"/>
+                <property name="size" type="uint" value="28"/>
+                <property name="background-style" type="uint" value="1"/>
+                <property name="background-rgba" type="array">
+                  <value type="double" value="1"/>
+                  <value type="double" value="1"/>
+                  <value type="double" value="1"/>
+                  <value type="double" value="0.55"/>
+                </property>
+                <property name="plugin-ids" type="array">
+                  <value type="int" value="1"/>
+                  <value type="int" value="2"/>
+                  <value type="int" value="5"/>
+                  <value type="int" value="3"/>
+                  <value type="int" value="4"/>
+                </property>
+              </property>
+            </property>
+            <property name="plugins" type="empty">
+              <property name="plugin-1" type="string" value="applicationsmenu"/>
+              <property name="plugin-2" type="string" value="separator">
+                <property name="expand" type="bool" value="true"/>
+                <property name="style" type="uint" value="0"/>
+              </property>
+              <property name="plugin-5" type="string" value="pulseaudio"/>
+              <property name="plugin-3" type="string" value="systray"/>
+              <property name="plugin-4" type="string" value="clock">
+                <property name="mode" type="uint" value="2"/>
+                <property name="digital-layout" type="uint" value="1"/>
+                <property name="digital-time-format" type="string" value="%a %b %e   %l:%M %p"/>
+              </property>
+            </property>
+          </channel>
+          EOF
+
+          cat > $X/xfce4-desktop.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-desktop" version="1.0">
+            <property name="desktop-icons" type="empty">
+              <property name="style" type="int" value="2"/>
+              <property name="file-icons" type="empty">
+                <property name="show-filesystem" type="bool" value="false"/>
+                <property name="show-home" type="bool" value="false"/>
+                <property name="show-trash" type="bool" value="false"/>
+                <property name="show-removable" type="bool" value="false"/>
+              </property>
+            </property>
+          </channel>
+          EOF
+
+          cat > $X/xfce4-session.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-session" version="1.0">
+            <property name="splash" type="empty">
+              <property name="Engine" type="string" value=""/>
+            </property>
+            <property name="general" type="empty">
+              <property name="SaveOnExit" type="bool" value="false"/>
+            </property>
+          </channel>
+          EOF
+
+          # ------------------------------------------------------------------- dock
+          cat > $S/autostart/plank.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Dock
+          Exec=sh -c "P=net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/; gsettings set $P icon-size 48; gsettings set $P theme Transparent; gsettings set $P zoom-enabled false; exec plank"
+          EOF
+
+          mkdock() {  # name, desktop file
+            printf '[PlankDockItemPreferences]\nLauncher=file:///usr/share/applications/%s\n' "$2" > "$S/plank/dock1/launchers/$1.dockitem"
+          }
+          mkdock 01-firefox   firefox-esr.desktop
+          mkdock 02-files     thunar.desktop
+          mkdock 03-editor    org.xfce.mousepad.desktop
+          mkdock 04-calc      galculator.desktop
+          mkdock 05-pdf       org.gnome.Evince.desktop
+          mkdock 06-media     mpv.desktop
+          mkdock 07-shot      xfce4-screenshooter.desktop
+          mkdock 08-terminal  xfce4-terminal.desktop
+
+          # ------------------------------------------- liquid-glass wallpapers (build time)
+          mkdir -p config/includes.chroot/usr/share/backgrounds
+          cat > genwall.py <<'PYEOF'
+          import sys, os
+          import numpy as np
+          from PIL import Image
+
+          OUT = sys.argv[1]
+          W = int(sys.argv[2]) if len(sys.argv) > 2 else 2560
+          H = int(sys.argv[3]) if len(sys.argv) > 3 else 1440
+          os.makedirs(OUT, exist_ok=True)
+
+          yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+          fy = np.fft.fftfreq(H).astype(np.float32)[:, None]
+          fx = np.fft.rfftfreq(W).astype(np.float32)[None, :]
+          FREQ2 = fx * fx + fy * fy
+
+
+          def blur(a, sigma):
+              k = np.exp(-2.0 * (np.pi ** 2) * (sigma ** 2) * FREQ2)
+              return np.fft.irfft2(np.fft.rfft2(a) * k, s=a.shape).astype(np.float32)
+
+
+          def smoothstep(e0, e1, x):
+              t = np.clip((x - e0) / (e1 - e0), 0, 1)
+              return t * t * (3 - 2 * t)
+
+
+          PALETTES = [
+              ([(0.45, 0.62, 1.00), (0.62, 0.46, 0.98), (1.00, 0.55, 0.78)],
+               [(0.35, 0.92, 0.88), (1.00, 0.78, 0.55), (0.55, 0.50, 1.00)]),
+              ([(0.20, 0.75, 0.95), (0.42, 0.55, 1.00), (0.78, 0.55, 0.98)],
+               [(0.40, 1.00, 0.80), (1.00, 0.60, 0.80), (0.30, 0.45, 1.00)]),
+              ([(1.00, 0.62, 0.52), (0.98, 0.45, 0.72), (0.58, 0.42, 0.98)],
+               [(1.00, 0.85, 0.50), (0.45, 0.75, 1.00), (1.00, 0.55, 0.65)]),
+              ([(0.25, 0.88, 0.70), (0.25, 0.65, 0.98), (0.55, 0.45, 0.98)],
+               [(0.80, 1.00, 0.60), (0.95, 0.55, 0.95), (0.30, 0.85, 1.00)]),
+          ]
+
+
+          def background(rng, pal):
+              stops, accents = pal
+              t = (xx / W * 0.6 + yy / H * 0.8)
+              t = np.clip((t - t.min()) / (t.max() - t.min()), 0, 1)
+              seg = t * (len(stops) - 1)
+              i = np.clip(seg.astype(int), 0, len(stops) - 2)
+              f = (seg - i)[..., None]
+              s = np.array(stops, np.float32)
+              img = s[i] * (1 - f) + s[i + 1] * f
+              for _ in range(5):
+                  cx, cy = rng.uniform(0, W), rng.uniform(0, H)
+                  r = rng.uniform(0.18, 0.38) * W
+                  col = np.array(accents[rng.integers(len(accents))], np.float32)
+                  m = np.exp(-(((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * r * r)))[..., None]
+                  img = img * (1 - 0.65 * m) + col * 0.65 * m
+              haze = np.exp(-(((xx - W * 0.3) ** 2 + (yy - H * 0.2) ** 2) / (2 * (W * 0.35) ** 2)))[..., None]
+              return np.clip(img + 0.10 * haze, 0, 1)
+
+
+          def sample(img, sx, sy):
+              sx = np.clip(sx, 0, W - 1.001)
+              sy = np.clip(sy, 0, H - 1.001)
+              x0 = sx.astype(np.int32)
+              y0 = sy.astype(np.int32)
+              ax = (sx - x0)[..., None]
+              ay = (sy - y0)[..., None]
+              a = img[y0, x0]
+              b = img[y0, x0 + 1]
+              c = img[y0 + 1, x0]
+              d = img[y0 + 1, x0 + 1]
+              return (a * (1 - ax) + b * ax) * (1 - ay) + (c * (1 - ax) + d * ax) * ay
+
+
+          def glass_field(rng):
+              n = rng.integers(6, 10)
+              field = np.zeros((H, W), np.float32)
+              for _ in range(n):
+                  cx = rng.uniform(0.08, 0.92) * W
+                  cy = rng.uniform(0.10, 0.90) * H
+                  rx = rng.uniform(0.03, 0.085) * W
+                  ry = rx * rng.uniform(0.7, 1.3)
+                  d2 = ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2
+                  field += 1.0 / (d2 + 0.08)
+              return field
+
+
+          def render(seed, pal):
+              rng = np.random.default_rng(seed)
+              bg = background(rng, pal)
+              mask = smoothstep(0.92, 1.10, glass_field(rng))
+              h = blur(mask, 26.0) * 0.6 + blur(mask, 70.0) * 0.4
+              gy, gx = np.gradient(h)
+              gx = gx * 38.0
+              gy = gy * 38.0
+              slope = np.sqrt(gx * gx + gy * gy)
+              out = np.empty_like(bg)
+              for c, k in enumerate((1.00, 1.05, 1.10)):
+                  out[..., c] = sample(bg, xx - gx * 70.0 * k, yy - gy * 70.0 * k)[..., c]
+              m3 = mask[..., None]
+              glass = out * 1.03 + 0.04
+              edge = np.clip(mask - blur(mask, 5.0), 0, 1)
+              inner = np.clip(blur(mask, 5.0) - blur(mask, 24.0), 0, 1)
+              nlen = np.sqrt(gx * gx + gy * gy + 1.0)
+              nx, ny, nz = -gx / nlen, -gy / nlen, 1.0 / nlen
+              L = np.array([-0.55, -0.65, 0.52], np.float32)
+              L /= np.linalg.norm(L)
+              diff = np.clip(nx * L[0] + ny * L[1] + nz * L[2], 0, 1)
+              hx, hy, hz = L[0], L[1], L[2] + 1.0
+              hn = np.sqrt(hx * hx + hy * hy + hz * hz)
+              spec = np.clip((nx * hx + ny * hy + nz * hz) / hn, 0, 1) ** 60
+              facing = np.clip(-(gx * L[0] + gy * L[1]) / (slope + 1e-3), -1, 1)
+              band = np.clip(blur(mask, 3.0) - blur(mask, 12.0), 0, 1) * 3.0
+              rim = np.clip(band * (0.35 + 0.65 * facing), 0, 1) * np.clip(slope * 1.6, 0, 1)
+              fres = np.clip(1.0 - nz, 0, 1) ** 2
+              sh = blur(np.roll(np.roll(mask, 22, axis=0), 10, axis=1), 24.0)
+              shadow = (sh * (1 - mask))[..., None]
+              res = bg * (1 - 0.20 * shadow)
+              glass = glass + 0.05 * diff[..., None] + 0.40 * spec[..., None]
+              glass = glass + 0.28 * rim[..., None] + 0.30 * fres[..., None]
+              glass = glass - 0.035 * inner[..., None] * (1 - facing[..., None])
+              res = res * (1 - m3) + glass * m3
+              res = res + 0.10 * (edge * 4.0).clip(0, 1)[..., None]
+              return np.clip(res, 0, 1)
+
+
+          for i, pal in enumerate(PALETTES):
+              img = render(1000 + 37 * i, pal)
+              Image.fromarray((img * 255 + 0.5).astype(np.uint8)).save(
+                  os.path.join(OUT, "liquid-%d.jpg" % (i + 1)), quality=92, optimize=True)
+              print("wrote liquid-%d.jpg" % (i + 1))
+          PYEOF
+
+          python3 genwall.py config/includes.chroot/usr/share/backgrounds 2560 1440 \
+            || echo "WARNING: wallpaper generation failed, using plain gradient"
+
+          # plain fallback wallpaper (also used if the generator failed)
+          cat > config/includes.chroot/usr/share/backgrounds/glass.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+            <defs>
+              <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#6ea8fe"/>
+                <stop offset="0.5" stop-color="#b98cff"/>
+                <stop offset="1" stop-color="#ff9ec7"/>
+              </linearGradient>
+            </defs>
+            <rect width="1920" height="1080" fill="url(#g)"/>
+          </svg>
+          EOF
+
+          # ------------------------------------------------------- helper commands
+          mkdir -p config/includes.chroot/usr/local/bin
+
+          cat > config/includes.chroot/usr/local/bin/wallpaper-cycle <<'EOF'
+          #!/bin/sh
+          # Shows a liquid-glass wallpaper and switches to a new one every 5 minutes.
+          DIR=/usr/share/backgrounds
+          list() { ls $DIR/liquid-*.jpg 2>/dev/null || echo $DIR/glass.svg; }
+          N=$(list | wc -l)
+          i=$(( $(date +%s) % N ))
+          for t in $(seq 1 40); do
+            xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -q 'last-image$' && break
+            sleep 1
+          done
+          apply() {
+            img="$1"
+            props=$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep 'last-image$')
+            for m in monitor0 monitorVirtual-1 monitorVirtual1 monitorVGA-1 monitorVMware-1; do
+              props="$props
+          /backdrop/screen0/$m/workspace0/last-image"
+            done
+            echo "$props" | sort -u | while read -r p; do
+              [ -n "$p" ] || continue
+              xfconf-query -c xfce4-desktop -p "$p" -n -t string -s "$img"
+              xfconf-query -c xfce4-desktop -p "${p%last-image}image-style" -n -t int -s 5
+            done
+          }
+          while true; do
+            img=$(list | sed -n "$((i+1))p")
+            apply "$img"
+            i=$(( (i + 1) % N ))
+            sleep 300
+          done
+          EOF
+
+          cat > config/includes.chroot/usr/local/bin/mode-touch <<'EOF'
+          #!/bin/sh
+          xfconf-query -c xsettings -p /Xft/DPI -n -t int -s 120
+          xfconf-query -c xsettings -p /Gtk/CursorThemeSize -n -t int -s 32
+          xfconf-query -c xfce4-panel -p /panels/panel-1/size -n -t uint -s 40
+          gsettings set net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/ icon-size 64
+          mkdir -p "$HOME/.config/autostart"
+          cp /usr/share/macos-like/onboard.desktop "$HOME/.config/autostart/onboard.desktop"
+          pgrep onboard >/dev/null || (onboard >/dev/null 2>&1 &)
+          EOF
+
+          cat > config/includes.chroot/usr/local/bin/mode-mouse <<'EOF'
+          #!/bin/sh
+          xfconf-query -c xsettings -p /Xft/DPI -n -t int -s 96
+          xfconf-query -c xsettings -p /Gtk/CursorThemeSize -n -t int -s 24
+          xfconf-query -c xfce4-panel -p /panels/panel-1/size -n -t uint -s 28
+          gsettings set net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/ icon-size 48
+          pkill onboard
+          rm -f "$HOME/.config/autostart/onboard.desktop"
+          EOF
+          chmod +x config/includes.chroot/usr/local/bin/*
+
+          mkdir -p config/includes.chroot/usr/share/macos-like
+          cat > config/includes.chroot/usr/share/macos-like/onboard.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=On-screen keyboard
+          Exec=sh -c "gsettings set org.onboard.auto-show enabled true; gsettings set org.onboard start-minimized true; exec onboard"
+          EOF
+
+          cat > $S/autostart/wallpaper.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Wallpaper
+          Exec=/usr/local/bin/wallpaper-cycle
+          EOF
+
+          mkdir -p config/includes.chroot/usr/share/applications
+          cat > config/includes.chroot/usr/share/applications/mode-touch.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Touch Mode
+          Comment=Bigger icons and text, on-screen keyboard
+          Exec=/usr/local/bin/mode-touch
+          Icon=input-tablet
+          Categories=Settings;
+          EOF
+          cat > config/includes.chroot/usr/share/applications/mode-mouse.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Mouse Mode
+          Comment=Compact layout for mouse and keyboard (default)
+          Exec=/usr/local/bin/mode-mouse
+          Icon=input-mouse
+          Categories=Settings;
+          EOF
+
+          # --------------------------------------------------------- desktop note
+          mkdir -p config/includes.chroot/etc/skel/Desktop
+          cat > config/includes.chroot/etc/skel/Desktop/READ-ME.txt <<'EOF'
+          Welcome to your macOS-like OS!
+
+          MOUSE OR TOUCHSCREEN?
+            Mouse Mode is on by default.
+            For a touchscreen open the Applications menu (top-left) and choose
+            "Touch Mode" (bigger icons and text + on-screen keyboard).
+            Choose "Mouse Mode" there to go back.
+
+          WALLPAPER
+            A new liquid-glass picture appears every 5 minutes.
+
+          SCREEN SIZE
+            The desktop fits the window automatically in VMware, UTM and QEMU.
+            If it ever looks small, resize the VM window or run:  xrandr --auto
+
+          LOGIN (only if asked):  user / live
+          EOF
+
+          # ---------------------------------------------- login, firefox, boot tweaks
+          mkdir -p config/includes.chroot/etc/lightdm/lightdm.conf.d
+          cat > config/includes.chroot/etc/lightdm/lightdm.conf.d/50-macos.conf <<'EOF'
+          [Seat:*]
+          autologin-user=user
+          autologin-user-timeout=0
+          autologin-session=xfce
+          user-session=xfce
+          EOF
+
+          cat > config/includes.chroot/etc/lightdm/lightdm-gtk-greeter.conf <<'EOF'
+          [greeter]
+          background=/usr/share/backgrounds/liquid-1.jpg
+          theme-name=WhiteSur-Light
+          icon-theme-name=WhiteSur
+          font-name=Inter 11
+          EOF
+
+          mkdir -p config/includes.chroot/usr/lib/firefox-esr/distribution
+          cat > config/includes.chroot/usr/lib/firefox-esr/distribution/policies.json <<'EOF'
+          {
+            "policies": {
+              "DisableTelemetry": true,
+              "DisableFirefoxStudies": true,
+              "DisablePocket": true,
+              "DisableAppUpdate": true,
+              "DontCheckDefaultBrowser": true,
+              "OverrideFirstRunPage": "",
+              "OverridePostUpdatePage": ""
+            }
+          }
+          EOF
+
+          printf 'MOZ_USE_XINPUT2=1\nLANG=C.UTF-8\n' > config/includes.chroot/etc/environment
+          mkdir -p config/includes.chroot/etc/default
+          echo "LANG=C.UTF-8" > config/includes.chroot/etc/default/locale
+
+          # ------------------------------------------------------------------ hooks
+          mkdir -p config/hooks/normal
+
+          cat > config/hooks/normal/0100-whitesur.hook.chroot <<'EOF'
+          #!/bin/bash
+          # Theme problems must never stop the ISO build: they are printed as WARN lines.
+          export HOME=/root
+          cd /tmp
+          for r in WhiteSur-gtk-theme WhiteSur-icon-theme WhiteSur-cursors; do
+            git clone --depth=1 https://github.com/vinceliuice/$r.git || echo "WARN: clone $r failed"
+          done
+
+          echo "== installing GTK theme"
+          (cd WhiteSur-gtk-theme && { ./install.sh -d /usr/share/themes -c light -o normal -t default --silent-mode \
+            || ./install.sh -d /usr/share/themes -c light \
+            || ./install.sh; }) 2>&1 || echo "WARN: gtk theme install failed"
+
+          echo "== installing icons"
+          (cd WhiteSur-icon-theme && { ./install.sh -d /usr/share/icons || ./install.sh; }) 2>&1 || echo "WARN: icon theme install failed"
+
+          echo "== installing cursors"
+          (cd WhiteSur-cursors && ./install.sh) 2>&1 || echo "WARN: cursor theme install failed"
+
+          # Some installers write to the user's folders: move everything to the system folders.
+          for src in /root/.themes /root/.local/share/themes; do
+            [ -d "$src" ] && cp -an "$src"/. /usr/share/themes/
+          done
+          for src in /root/.icons /root/.local/share/icons; do
+            [ -d "$src" ] && cp -an "$src"/. /usr/share/icons/
+          done
+
+          (cd /usr/share/themes 2>/dev/null && {
+            [ -d WhiteSur-Light ] && [ ! -e WhiteSur-light ] && ln -s WhiteSur-Light WhiteSur-light
+            [ -d WhiteSur-light ] && [ ! -e WhiteSur-Light ] && ln -s WhiteSur-light WhiteSur-Light
+            true
+          })
+
+          for d in /usr/share/themes/WhiteSur-Light /usr/share/icons/WhiteSur /usr/share/icons/WhiteSur-cursors; do
+            [ -e "$d" ] || echo "WARN: missing $d"
+          done
+          ls /usr/share/themes /usr/share/icons 2>&1 | head -40
+
+          # icon caches make the desktop noticeably faster
+          for d in /usr/share/icons/*/; do
+            gtk-update-icon-cache -f -t "$d" >/dev/null 2>&1 || true
+          done
+
+          rm -rf /tmp/WhiteSur-* /root/.themes /root/.icons /root/.local /root/.cache
+          apt-get purge -y git sassc libglib2.0-dev-bin libxml2-utils || true
+          apt-get autoremove -y --purge || true
+          exit 0
+          EOF
+
+          cat > config/hooks/normal/0800-tune.hook.chroot <<'EOF'
+          #!/bin/bash
+          # Turn off background jobs a live desktop does not need, and enable sound.
+          for u in apt-daily.timer apt-daily-upgrade.timer e2scrub_all.timer fstrim.timer \
+                   man-db.timer NetworkManager-wait-online.service; do
+            systemctl disable "$u" 2>/dev/null || true
+          done
+          systemctl mask apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
+          systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
+          exit 0
+          EOF
+
+          cat > config/hooks/normal/0900-slim.hook.chroot <<'EOF'
+          #!/bin/sh
+          rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/share/lintian/*
+          find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' -exec rm -rf {} + 2>/dev/null || true
+          rm -rf /var/cache/apt/* /var/lib/apt/lists/*
+          exit 0
+          EOF
+          chmod +x config/hooks/normal/*.hook.chroot
+
+          echo "==> Building ISO"
+          sudo lb build 2>&1 | tee build.log
+
+          ls -lh "$WORK"/*.iso
+          echo "Done."
+      - name: Check results
+        run: |
+          C="$HOME/macos-iso/chroot"
+          ls -lh "$HOME"/macos-iso/*.iso
+          if [ ! -d "$C" ]; then echo "::notice::chroot folder not found, skipping file checks"; exit 0; fi
+          for d in themes/WhiteSur-Light icons/WhiteSur icons/WhiteSur-cursors; do
+            [ -e "$C/usr/share/$d" ] || echo "::warning::Theme part missing: $d (the look may be plain)"
+          done
+          for f in usr/share/backgrounds/liquid-1.jpg usr/local/bin/mode-touch usr/local/bin/mode-mouse usr/local/bin/wallpaper-cycle etc/skel/Desktop/READ-ME.txt etc/lightdm/lightdm.conf.d/50-macos.conf; do
+            [ -e "$C/$f" ] || echo "::warning::Missing file: $f"
+          done
+          exit 0
+      - name: Rename ISO
+        run: |
+          f=$(ls "$HOME"/macos-iso/*.iso | head -n1)
+          echo "Found ISO: $f"
+          mv "$f" "$GITHUB_WORKSPACE/macos-like.iso"
+          ls -lh "$GITHUB_WORKSPACE/macos-like.iso"
+      - name: Backup copy (run page, Artifacts)
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: macos-iso
+          path: macos-like.iso
+          compression-level: 0
+      - name: Publish direct download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: iso-${{ github.run_number }}
+          name: macOS-like ISO ${{ github.run_number }}
+          files: macos-like.iso
+          fail_on_unmatched_files: true
